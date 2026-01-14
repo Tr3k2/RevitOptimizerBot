@@ -8,6 +8,7 @@ def get_main_keyboard():
                 KeyboardButton(text="📚 База знаний")
             ],
             [
+                KeyboardButton(text="🤖 Задать вопрос ИИ"),
                 KeyboardButton(text="📞 Связаться с BIM-координатором")
             ]
         ],
@@ -61,3 +62,23 @@ def get_knowledge_keyboard():
         resize_keyboard=True,
         one_time_keyboard=False
     )
+
+def get_ai_conversation_keyboard():
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [
+                KeyboardButton(text="❌ Завершить диалог"),
+                KeyboardButton(text="🏠 В главное меню")
+            ],
+            [
+                KeyboardButton(text="📚 Поиск в документах"),
+                KeyboardButton(text="📞 Связаться с BIM-координатором")
+            ]
+        ],
+        resize_keyboard=True,
+        one_time_keyboard=False
+    )
+
+
+def get_ai_keyboard():
+    return None

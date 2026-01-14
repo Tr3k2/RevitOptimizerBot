@@ -4,15 +4,19 @@ from aiogram.filters import CommandStart
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
 
-from keyboards.main_menu import get_main_keyboard, get_speedup_options, get_knowledge_keyboard
+from keyboards.main_menu import get_main_keyboard, get_speedup_options, get_knowledge_keyboard, get_ai_keyboard, \
+    get_ai_conversation_keyboard
 from utils.documents import document_searcher
+from utils.ai_helper import ai_helper
 
 router = Router()
 
 
-# Состояния для поиска
-class SearchState(StatesGroup):
+# Состояния для поиска и ИИ
+class UserState(StatesGroup):
     waiting_for_query = State()
+    waiting_for_ai_question = State()
+    in_ai_conversation = State()
 
 
 @router.message(CommandStart())
@@ -264,8 +268,8 @@ async def help_command(message: Message):
     )
 
 
-@router.message(F.text == "📞 Связаться с BIM-координатором")
 async def contact_bim_coordinator(message: Message):
+    """Функция для контакта с BIM-координатором"""
     contact_text = """
 📞 <b>Связь с BIM-координатором</b>
 
@@ -300,6 +304,12 @@ async def contact_bim_coordinator(message: Message):
         contact_text,
         parse_mode="HTML"
     )
+
+
+@router.message(F.text == "📞 Связаться с BIM-координатором")
+async def contact_bim_coordinator_handler(message: Message):
+    """Обработчик кнопки связи с BIM-координатором"""
+    await contact_bim_coordinator(message)
 
 
 @router.message(F.text == "📚 База знаний")
@@ -347,7 +357,19 @@ async def list_documents(message: Message):
 
 @router.message(F.text == "📄 ТЗ стадия Р")
 async def tz_stage_r(message: Message):
-    content = document_searcher.get_document_content("Требования к ИМ BIM стадия Р")
+    # Пробуем разные варианты имен файлов
+    possible_names = [
+        "Приложение ТЗ на БИМ ст.Р.docx",
+        "Требования к ИМ BIM стадия Р.docx",
+        "ТЗ стадия Р.docx"
+    ]
+
+    content = None
+
+    for filename in possible_names:
+        content = document_searcher.get_document_content(filename.replace('.docx', ''))
+        if content:
+            break
 
     if not content:
         await message.answer("📭 Документ 'ТЗ стадия Р' не найден в базе знаний.")
@@ -364,7 +386,20 @@ async def tz_stage_r(message: Message):
 
 @router.message(F.text == "📄 ТЗ стадия П")
 async def tz_stage_p(message: Message):
-    content = document_searcher.get_document_content("Требования к ИМ BIM стадия П")
+    # Пробуем разные варианты имен файлов
+    possible_names = [
+        "Приложение ТЗ на БИМ ст.П (2).docx",
+        "Приложение ТЗ на БИМ ст.П.docx",
+        "Требования к ИМ BIM стадия П.docx",
+        "ТЗ стадия П.docx"
+    ]
+
+    content = None
+
+    for filename in possible_names:
+        content = document_searcher.get_document_content(filename.replace('.docx', ''))
+        if content:
+            break
 
     if not content:
         await message.answer("📭 Документ 'ТЗ стадия П' не найден в базе знаний.")
@@ -402,10 +437,10 @@ async def start_search(message: Message, state: FSMContext):
         "Например: 'LOD', 'коллизии', 'допустимые пересечения'",
         parse_mode="HTML"
     )
-    await state.set_state(SearchState.waiting_for_query)
+    await state.set_state(UserState.waiting_for_query)
 
 
-@router.message(SearchState.waiting_for_query)
+@router.message(UserState.waiting_for_query)
 async def process_search_query(message: Message, state: FSMContext):
     query = message.text.strip()
 
@@ -472,6 +507,266 @@ async def how_to_search(message: Message):
         help_text,
         parse_mode="HTML"
     )
+
+
+@router.message(F.text == "🤖 Задать вопрос ИИ")
+async def ask_ai(message: Message, state: FSMContext):
+    """Начало диалога с ИИ"""
+
+    # Проверяем доступность нейросети
+    if not ai_helper.is_available():
+        await message.answer(
+            "❌ Нейросеть временно недоступна.\n"
+            "Пожалуйста, используйте поиск в документах или обратитесь к BIM-координатору.",
+            reply_markup=get_main_keyboard()
+        )
+        return
+
+    ai_text = """
+🤖 <b>Задайте вопрос ИИ-ассистенту</b>
+
+Я отвечу на ваши вопросы, основываясь на базе знаний по BIM и Revit.
+
+<b>Примеры вопросов:</b>
+• Какие требования к LOD на стадии Р?
+• Как проверяются коллизии в Navisworks?
+• Какие дисциплины моделируются в BIM?
+
+<b>Режим диалога:</b>
+• Задавайте вопросы по очереди
+• Я буду отвечать на каждый
+• Для выхода нажмите "❌ Завершить диалог"
+
+Задайте ваш первый вопрос:
+    """
+
+    await message.answer(
+        ai_text,
+        reply_markup=get_ai_conversation_keyboard(),  # Новая клавиатура
+        parse_mode="HTML"
+    )
+    await state.set_state(UserState.in_ai_conversation)  # ← Новое состояние
+
+
+@router.message(UserState.in_ai_conversation)
+async def process_conversation_question(message: Message, state: FSMContext):
+    """Обработка вопросов в режиме диалога"""
+
+    # Обработка команд выхода
+    if message.text == "❌ Завершить диалог":
+        await message.answer(
+            "✅ Диалог завершен. Спасибо за общение!",
+            reply_markup=get_main_keyboard()
+        )
+        await state.clear()
+        return
+
+    elif message.text == "🏠 В главное меню":
+        await message.answer(
+            "🏠 Возвращаемся в главное меню...",
+            reply_markup=get_main_keyboard()
+        )
+        await state.clear()
+        return
+
+    elif message.text == "📚 Поиск в документах":
+        await message.answer(
+            "📚 Переходим к поиску в документах...",
+            reply_markup=get_knowledge_keyboard()
+        )
+        await state.set_state(UserState.waiting_for_query)
+        return
+
+    elif message.text == "📞 Связаться с BIM-координатором":
+        await contact_bim_coordinator(message)
+        # Остаемся в диалоге после показа информации
+        await message.answer(
+            "🤖 Продолжаем диалог. Задавайте вопросы...",
+            reply_markup=get_ai_conversation_keyboard()
+        )
+        return
+
+    # Если это обычный вопрос
+    question = message.text.strip()
+
+    if len(question) < 3:
+        await message.answer(
+            "❌ Вопрос должен содержать минимум 3 символа.",
+            reply_markup=get_ai_conversation_keyboard()
+        )
+        return
+
+    # Отправляем уведомление о начале обработки
+    processing_msg = await message.answer(
+        "🤔 <b>Думаю над ответом...</b>",
+        parse_mode="HTML"
+    )
+
+    try:
+        # Получаем ответ от нейросети
+        response = ai_helper.ask_question(question)
+
+        if response:
+            # Форматируем ответ
+            answer_text = f"""
+🤖 <b>Вопрос:</b> {question}
+
+<b>Ответ:</b>
+{response}
+
+---
+<i>Задайте следующий вопрос или завершите диалог.</i>
+            """
+
+            # Отправляем ответ (разбиваем если слишком длинный)
+            if len(answer_text) > 4000:
+                # Разбиваем на части
+                parts = [answer_text[i:i + 4000] for i in range(0, len(answer_text), 4000)]
+                for i, part in enumerate(parts):
+                    await message.answer(
+                        part,
+                        parse_mode="HTML",
+                        reply_markup=get_ai_conversation_keyboard() if i == len(parts) - 1 else None
+                    )
+            else:
+                await message.answer(
+                    answer_text,
+                    parse_mode="HTML",
+                    reply_markup=get_ai_conversation_keyboard()
+                )
+        else:
+            await message.answer(
+                "❌ Не удалось получить ответ от нейросети.\n"
+                "Попробуйте сформулировать вопрос иначе.",
+                reply_markup=get_ai_conversation_keyboard()
+            )
+
+    except Exception as e:
+        print(f"❌ Ошибка при обработке вопроса ИИ: {e}")
+        await message.answer(
+            "❌ Произошла ошибка при обработке вашего вопроса.\n"
+            "Пожалуйста, попробуйте позже.",
+            reply_markup=get_ai_conversation_keyboard()
+        )
+
+    # Удаляем сообщение о обработке
+    try:
+        await processing_msg.delete()
+    except:
+        pass
+
+    # ОСТАЕМСЯ в состоянии диалога!
+    # Не вызываем await state.clear() - это ключевое изменение
+
+
+@router.message(UserState.waiting_for_ai_question)
+async def process_ai_question(message: Message, state: FSMContext):
+    """Обработка вопроса для ИИ (старый обработчик - оставлен для совместимости)"""
+
+    if message.text == "❌ Отмена":
+        await message.answer(
+            "❌ Вопрос отменен.",
+            reply_markup=get_main_keyboard()
+        )
+        await state.clear()
+        return
+
+    question = message.text.strip()
+
+    if len(question) < 5:
+        await message.answer(
+            "❌ Вопрос должен содержать минимум 5 символов.",
+            reply_markup=get_ai_keyboard()
+        )
+        return
+
+    # Отправляем уведомление о начале обработки
+    processing_msg = await message.answer(
+        "🤔 <b>Ищу ответ...</b>\n\n"
+        "Анализирую базу знаний и формирую ответ...",
+        parse_mode="HTML"
+    )
+
+    try:
+        # Получаем ответ от нейросети
+        response = ai_helper.ask_question(question)
+
+        if response:
+            # Форматируем ответ
+            answer_text = f"""
+🤖 <b>Вопрос:</b> {question}
+
+<b>Ответ:</b>
+{response}
+
+---
+<i>Ответ сгенерирован на основе анализа базы знаний по BIM.</i>
+            """
+
+            # Отправляем ответ (разбиваем если слишком длинный)
+            if len(answer_text) > 4000:
+                # Разбиваем на части
+                parts = [answer_text[i:i + 4000] for i in range(0, len(answer_text), 4000)]
+                for i, part in enumerate(parts):
+                    await message.answer(
+                        part,
+                        parse_mode="HTML",
+                        reply_markup=get_main_keyboard() if i == len(parts) - 1 else None
+                    )
+            else:
+                await message.answer(
+                    answer_text,
+                    parse_mode="HTML",
+                    reply_markup=get_main_keyboard()
+                )
+        else:
+            await message.answer(
+                "❌ Не удалось получить ответ от нейросети.\n"
+                "Попробуйте сформулировать вопрос иначе или воспользуйтесь поиском в документах.",
+                reply_markup=get_main_keyboard()
+            )
+
+    except Exception as e:
+        print(f"❌ Ошибка при обработке вопроса ИИ: {e}")
+        await message.answer(
+            "❌ Произошла ошибка при обработке вашего вопроса.\n"
+            "Пожалуйста, попробуйте позже или воспользуйтесь поиском в документах.",
+            reply_markup=get_main_keyboard()
+        )
+
+    # Удаляем сообщение о обработке
+    try:
+        await processing_msg.delete()
+    except:
+        pass
+
+    await state.clear()
+
+
+@router.message(F.text == "❌ Отмена")
+async def cancel_handler(message: Message, state: FSMContext):
+    """Отмена любого действия"""
+    current_state = await state.get_state()
+
+    if current_state is None:
+        await message.answer(
+            "Нечего отменять.",
+            reply_markup=get_main_keyboard()
+        )
+        return
+
+    # Если мы в диалоге, предлагаем специальную клавиатуру
+    if current_state == UserState.in_ai_conversation.state:
+        await message.answer(
+            "❌ Завершить диалог? Используйте кнопку '❌ Завершить диалог'",
+            reply_markup=get_ai_conversation_keyboard()
+        )
+    else:
+        await state.clear()
+        await message.answer(
+            "❌ Действие отменено.",
+            reply_markup=get_main_keyboard()
+        )
 
 
 @router.message(F.text == "🏠 Главное меню")
